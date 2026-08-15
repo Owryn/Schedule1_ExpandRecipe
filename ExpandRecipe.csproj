@@ -121,6 +121,9 @@
 		<Reference Include="Il2Cppsc.stylizedwater2.runtime">
 			<HintPath>E:\SteamLibrary\steamapps\common\Schedule I\MelonLoader\Il2CppAssemblies\Il2Cppsc.stylizedwater2.runtime.dll</HintPath>
 		</Reference>
+		<Reference Include="Il2CppScheduleOne.Core">
+			<HintPath>E:\SteamLibrary\steamapps\common\Schedule I\MelonLoader\Il2CppAssemblies\Il2CppScheduleOne.Core.dll</HintPath>
+		</Reference>
 		<Reference Include="Il2CppStylizedWaterForURP">
 			<HintPath>E:\SteamLibrary\steamapps\common\Schedule I\MelonLoader\Il2CppAssemblies\Il2CppStylizedWaterForURP.dll</HintPath>
 		</Reference>

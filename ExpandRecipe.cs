@@ -3,19 +3,20 @@ using Il2CppScheduleOne.UI.Phone.ProductManagerApp;
 using Il2CppScheduleOne.Product;
 using Il2CppScheduleOne.StationFramework;
 using Il2CppScheduleOne.ItemFramework;
+using Il2CppScheduleOne.Core.Items.Framework;
 using Object = UnityEngine.Object;
 using HarmonyPatch = HarmonyLib.HarmonyPatch;
 using UnityEngine;
 using UnityEngine.UI;
 
-[assembly: MelonInfo(typeof(ExpandRecipe.Main), "ExpandRecipe", "0.2.1", "Robb Manes", "https://github.com/robbmanes/Schedule1_ExpandRecipe")]
+[assembly: MelonInfo(typeof(ExpandRecipe.Main), "ExpandRecipe", "0.2.2", "Robb Manes", "https://github.com/robbmanes/Schedule1_ExpandRecipe")]
 [assembly: MelonGame("TVGS", "Schedule I")]
 
 namespace ExpandRecipe
 {
     public class Main : MelonMod
     {
-        public string testedVersion = "0.3.4f4";
+        public string testedVersion = "0.4.6f13";
         public static ProductManager productManager;
         public static ProductManagerApp productManagerApp;
 
@@ -58,6 +59,17 @@ namespace ExpandRecipe
             return retList;
         }
 
+        // Ingredient slots hold a list now, older builds just had the single Item
+        public static ItemDefinition GetIngredientItem(StationRecipe.IngredientQuantity ingredient)
+        {
+            if (ingredient.Items != null && ingredient.Items.Count > 0)
+            {
+                return ingredient.Items[0];
+            }
+
+            return ingredient.Item;
+        }
+
         // Take a starting productDefintion and return a properly ordered list of *all* possible recipes
         // Each item in the returned list should be an ordered path to the same product
         private static List<List<StationRecipe.IngredientQuantity>> GetExpandedRecipesInternal(Il2CppSystem.Collections.Generic.List<StationRecipe> baseRecipes)
@@ -76,7 +88,7 @@ namespace ExpandRecipe
                     List<StationRecipe.IngredientQuantity> sortedIngredients = new List<StationRecipe.IngredientQuantity>();
                     foreach (StationRecipe.IngredientQuantity ingredient in recipe.Ingredients)
                     {
-                        if (ingredient.Item.Category == EItemCategory.Product)
+                        if (GetIngredientItem(ingredient).Category == EItemCategory.Product)
                         {
                             sortedIngredients = sortedIngredients.Append(ingredient).ToList();
                         }
@@ -90,12 +102,13 @@ namespace ExpandRecipe
                     foreach (StationRecipe.IngredientQuantity ingredient in sortedIngredients)
                     {
                         bool hitBottom = false;
+                        ItemDefinition ingredientItem = GetIngredientItem(ingredient);
 
-                        if (ingredient.Item.Category == EItemCategory.Product)
+                        if (ingredientItem.Category == EItemCategory.Product)
                         {
                             // We are a product, do a lookup
-                            Func<ProductDefinition, bool> value = x => x.ID == ingredient.Item.ID;
-                            var product = productManager.AllProducts.Find(value) ?? throw new Exception($"Could not find base product for \"'{ingredient.Item.Name}'\"");
+                            Func<ProductDefinition, bool> value = x => x.ID == ingredientItem.ID;
+                            var product = productManager.AllProducts.Find(value) ?? throw new Exception($"Could not find base product for \"'{ingredientItem.Name}'\"");
 
                             // Check if product has no recipes to iterate over
                             if (product.Recipes.Count <= 0)
@@ -204,7 +217,17 @@ namespace ExpandRecipe
             {
                 expandedRecipesTextUI = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject;
                 expandedRecipesTextUI.name = "ExpandedRecipesText";
-                expandedRecipesTextUI.GetComponent<Text>().text = "Expanded Recipe(s)";
+
+                Text label = expandedRecipesTextUI.GetComponent<Text>();
+                if (label == null)
+                {
+                    label = expandedRecipesTextUI.GetComponentInChildren<Text>();
+                }
+
+                if (label != null)
+                {
+                    label.text = "Expanded Recipe(s)";
+                }
             }
             else
             {
@@ -246,112 +269,94 @@ namespace ExpandRecipe
             return expandedRecipesUI;
         }
 
-        public static GameObject CreateExpandedRecipeUIGameObject(GameObject gameObjectToClone, GameObject parentGameObject)
+        // Cloned off the row's own mixer slot, that way the sizing stays whatever the game set
+        private static void AddExtraMixer(ProductRecipe row, ItemDefinition mixer, ref int insertAt)
         {
-            GameObject expandedRecipeUI = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject;
-            expandedRecipeUI.gameObject.SetActive(true);
+            Transform mixerSlot = row._mixerIcon.transform;
+            Transform rowTransform = mixerSlot.parent;
+            int mixerIndex = mixerSlot.GetSiblingIndex();
 
-            HorizontalLayoutGroup horizontalLayoutGroup = expandedRecipeUI.gameObject.AddComponent<HorizontalLayoutGroup>();
-            horizontalLayoutGroup.childAlignment = TextAnchor.MiddleCenter;
-            horizontalLayoutGroup.childScaleHeight = false;
-            horizontalLayoutGroup.childScaleWidth = false;
-            horizontalLayoutGroup.childControlHeight = false;
-            horizontalLayoutGroup.childControlWidth = true;
-            horizontalLayoutGroup.childForceExpandHeight = false;
-            horizontalLayoutGroup.childForceExpandWidth = false;
+            // The '+' sits right before the mixer icon, need one per extra mixer
+            if (mixerIndex > 0)
+            {
+                Transform separator = rowTransform.GetChild(mixerIndex - 1);
+                if (separator.gameObject != row._productIcon.gameObject)
+                {
+                    insertAt++;
+                    GameObject.Instantiate(separator.gameObject, rowTransform).transform.SetSiblingIndex(insertAt);
+                }
+            }
 
-            // Clear cloned recipe
-            expandedRecipeUI.DestroyChildren();
+            insertAt++;
+            GameObject mixerClone = GameObject.Instantiate(mixerSlot.gameObject, rowTransform);
+            mixerClone.transform.SetSiblingIndex(insertAt);
 
-            return expandedRecipeUI;
+            Image icon = mixerClone.GetComponent<Image>();
+            if (icon != null)
+            {
+                icon.sprite = mixer.Icon;
+                icon.preserveAspect = true;
+            }
+
+            Il2CppScheduleOne.UI.Tooltips.Tooltip tooltip = mixerClone.GetComponent<Il2CppScheduleOne.UI.Tooltips.Tooltip>();
+            if (tooltip != null)
+            {
+                tooltip.text = mixer.Name;
+            }
         }
 
-        public static GameObject CreateBaseProductUIGameObject(GameObject gameObjectToClone, GameObject parentGameObject, List<StationRecipe.IngredientQuantity> expandedRecipe)
+        public static GameObject CreateExpandedRecipeUIGameObject(ProductRecipe rowToClone, GameObject parentGameObject, List<StationRecipe.IngredientQuantity> expandedRecipe, StationRecipe.ItemQuantity finalProduct)
         {
+            ProductRecipe row = GameObject.Instantiate(rowToClone.gameObject, parentGameObject.transform).GetComponent<ProductRecipe>();
+            row.gameObject.SetActive(true);
+
             // First ingredient on the list is the base product
-            var baseProduct = expandedRecipe.First();
-            GameObject baseProductUI = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject;
-            baseProductUI.GetComponent<Image>().sprite = baseProduct.Item.Icon;
-            baseProductUI.GetComponent<Image>().preserveAspect = true;
-            baseProductUI.GetComponent<Il2CppScheduleOne.UI.Tooltips.Tooltip>().text = baseProduct.Item.name;
+            ItemDefinition baseProduct = GetIngredientItem(expandedRecipe[0]);
+            row.SetProduct(baseProduct.Icon, baseProduct.Name);
+            row.SetOutput(finalProduct.Item.Icon, finalProduct.Item.Name);
 
-            return baseProductUI;
+            if (expandedRecipe.Count < 2)
+            {
+                // Nothing mixed in, don't leave the template's mixer showing
+                row._mixerIcon.gameObject.SetActive(false);
+                return row.gameObject;
+            }
+
+            // Only one mixer slot per row, the rest get appended after it
+            int insertAt = row._mixerIcon.transform.GetSiblingIndex();
+            for (int i = 1; i < expandedRecipe.Count; i++)
+            {
+                ItemDefinition mixer = GetIngredientItem(expandedRecipe[i]);
+
+                if (i == 1)
+                {
+                    row.SetMixer(mixer.Icon, mixer.Name);
+                    continue;
+                }
+
+                AddExtraMixer(row, mixer, ref insertAt);
+            }
+
+            return row.gameObject;
         }
 
-        public static GameObject CreatePlusUIGameObject(GameObject gameObjectToClone, GameObject parentGameObject)
-        {
-            GameObject plusClone = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject;
-            plusClone.GetComponent<Image>().preserveAspect = true;
-            return plusClone;
-        }
-
-        public static GameObject CreateMixUIGameObject(GameObject gameObjectToClone, GameObject parentGameObject, StationRecipe.IngredientQuantity ingredient)
-        {
-            GameObject mixClone = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject;
-            mixClone.GetComponent<Image>().sprite = ingredient.Item.Icon;
-            mixClone.GetComponent<Image>().preserveAspect = true;
-            mixClone.GetComponent<Il2CppScheduleOne.UI.Tooltips.Tooltip>().text = ingredient.Item.name;
-
-            return mixClone;
-        }
-
-        public static GameObject CreateArrowUIGameObject(GameObject gameObjectToClone, GameObject parentGameObject)
-        {
-            GameObject arrowClone = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject;
-            return arrowClone;
-        }
-
-        public static GameObject CreateOutputUIGameObject(GameObject gameObjectToClone, GameObject parentGameObject, StationRecipe.ItemQuantity finalProduct)
-        {
-            GameObject outputClone = GameObject.Instantiate(gameObjectToClone, parentGameObject.transform).gameObject; outputClone.GetComponent<Image>().sprite = finalProduct.Item.Icon;
-            outputClone.GetComponent<Image>().preserveAspect = true;
-            outputClone.GetComponent<Il2CppScheduleOne.UI.Tooltips.Tooltip>().text = finalProduct.Item.name;
-
-            return outputClone;
-        }
-
-        public static void BuildUIWithRecipe(ProductEntry productEntry, List<List<StationRecipe.IngredientQuantity>> expandedRecipes, GameObject recipeTextUI, GameObject recipesContainerUI)
+        public static void BuildUIWithRecipe(ProductEntry productEntry, List<List<StationRecipe.IngredientQuantity>> expandedRecipes, ProductAppDetailPanel detailPanel)
         {
             // Get the first product in the first recipe to convert to IngredientQuantity
             var product = productEntry.Definition.Recipes[0].Product;
 
-            // Use these to clone instead of doing it by hand
-            GameObject recipeToCloneUI = recipesContainerUI.transform.Find("Recipe").gameObject ?? throw new Exception("Unable to find recipeUI GameObject");
-            GameObject productToCloneUI = recipeToCloneUI.transform.Find("Product").gameObject ?? throw new Exception("Unable to find productUI GameObject");
-            GameObject plusToCloneUI = recipeToCloneUI.transform.Find("Plus").gameObject ?? throw new Exception("Unable to find plusUI GameObject");
-            GameObject mixerToCloneUI = recipeToCloneUI.transform.Find("Mixer").gameObject ?? throw new Exception("Unable to find mixerUI GameObject");
-            GameObject arrowToCloneUI = recipeToCloneUI.transform.Find("Arrow").gameObject ?? throw new Exception("Unable to find arrowUI GameObject");
-            GameObject outputToCloneUI = recipeToCloneUI.transform.Find("Output").gameObject ?? throw new Exception("Unable to find outputUI GameObject");
+            // RecipeEntries replaced the RecipesContainer children, entry 0 works as the template
+            ProductRecipe rowToCloneUI = detailPanel.RecipeEntries[0];
+            GameObject recipesContainerUI = rowToCloneUI.transform.parent.gameObject;
 
-            CreateExpandedRecipesTextUIGameObject(recipeTextUI, recipesContainerUI);
+            CreateExpandedRecipesTextUIGameObject(detailPanel.RecipesLabel.gameObject, recipesContainerUI);
 
             // The recipesContainer rect holds 20 default recipes, and we need to add/manage just our own
             GameObject expandedRecipesUI = GetOrCreateExpandedRecipesUIGameObject(recipesContainerUI);
 
             foreach (List<StationRecipe.IngredientQuantity> expandedRecipe in expandedRecipes)
             {
-                GameObject expandedRecipeUI = CreateExpandedRecipeUIGameObject(recipeToCloneUI, expandedRecipesUI);
-
-                CreateBaseProductUIGameObject(productToCloneUI, expandedRecipeUI, expandedRecipe);
-
-                // Once we've added the base product, strip off the first entry
-                expandedRecipe.Remove(expandedRecipe[0]);
-
-                int ingredientCount = expandedRecipe.Count;
-                foreach (StationRecipe.IngredientQuantity ingredient in expandedRecipe)
-                {
-                    if (ingredientCount >= 0)
-                    {
-                        CreatePlusUIGameObject(plusToCloneUI, expandedRecipeUI);
-                    }
-
-                    CreateMixUIGameObject(mixerToCloneUI, expandedRecipeUI, ingredient);
-
-                    ingredientCount--;
-                }
-
-                CreateArrowUIGameObject(arrowToCloneUI, expandedRecipeUI);
-                CreateOutputUIGameObject(outputToCloneUI, expandedRecipeUI, product);
+                CreateExpandedRecipeUIGameObject(rowToCloneUI, expandedRecipesUI, expandedRecipe, product);
             }
         }
     }
@@ -378,30 +383,39 @@ namespace ExpandRecipe
         public static void Prefix(ProductManagerApp __instance, ProductEntry entry)
         {
             List<List<StationRecipe.IngredientQuantity>> expandedRecipesList;
-            Transform recipesContainer;
-            Transform recipeText;
+            ProductAppDetailPanel detailPanel;
             Main.productManagerApp = __instance;
+
+            // Nothing to expand
+            if (entry.Definition == null || entry.Definition.Recipes == null || entry.Definition.Recipes.Count <= 0)
+            {
+                return;
+            }
 
             // Set up the Phone UI
             // We have to do this early to clear existing ExpandedUI entries if they exist
             try
             {
-                var detailPanel = __instance.DetailPanel;
-                recipesContainer = detailPanel.transform.Find("Scroll View/Viewport/Content/RecipesContainer");
-                if (recipesContainer == null)
+                detailPanel = __instance.DetailPanel;
+                if (detailPanel == null)
                 {
-                    MelonLogger.Error("Can't find RecipesContainer object in current scene");
+                    MelonLogger.Error("Can't find the DetailPanel on the ProductManagerApp");
                     return;
                 }
 
-                recipeText = detailPanel.transform.Find("Scroll View/Viewport/Content/Recipes");
-                if (recipeText == null)
+                if (detailPanel.RecipeEntries == null || detailPanel.RecipeEntries.Length <= 0)
                 {
-                    MelonLogger.Error("Can't find Recipes object in current scene");
+                    MelonLogger.Error("DetailPanel has no RecipeEntries to work from");
                     return;
                 }
 
-                Transform existingExpandedRecipeEntry = recipesContainer.Find("ExpandedRecipes");
+                if (detailPanel.RecipesLabel == null)
+                {
+                    MelonLogger.Error("Can't find the RecipesLabel on the DetailPanel");
+                    return;
+                }
+
+                Transform existingExpandedRecipeEntry = detailPanel.RecipeEntries[0].transform.parent.Find("ExpandedRecipes");
                 if (existingExpandedRecipeEntry != null)
                 {
                     // There's an existing object already - disable it
@@ -430,7 +444,7 @@ namespace ExpandRecipe
                         {
                             recipeString += " + ";
                         }
-                        recipeString += $"{ingredient.Item.name}";
+                        recipeString += $"{Main.GetIngredientItem(ingredient).name}";
                     }
                     MelonLogger.Msg($"Expanded Recipe for \"{endProductName}\": {recipeString}");
                 }
@@ -444,7 +458,7 @@ namespace ExpandRecipe
             // Actually update the UI
             try
             {
-                Main.BuildUIWithRecipe(entry, expandedRecipesList, recipeText.gameObject, recipesContainer.gameObject);
+                Main.BuildUIWithRecipe(entry, expandedRecipesList, detailPanel);
 
             } catch (Exception ex) {
                 MelonLogger.Error($"Exception raised building UI component: {ex}");
